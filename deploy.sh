@@ -6,13 +6,12 @@
 #   适用系统：Debian 12 / 13，Ubuntu 22.04 / 24.04 / 26.04，AlmaLinux 9 / 10；amd64 / arm64；systemd
 #   运行方式：以 root 身份在交互式 SSH 终端中执行
 #       bash deploy.sh               交互式部署（再次运行即重新部署）
-#       bash deploy.sh --self-test   只在临时目录生成配置并自检，不修改系统
+#       bash deploy.sh --self-test   在临时目录生成配置并自检
 #       bash deploy.sh --help
 #
-#   默认开启 TCP BBR（不询问；内核不支持时跳过，不影响部署）。
+#   部署时开启 TCP BBR（内核不支持时跳过）。
 #
-#   原则：不升级系统；不修改 SSH 配置（系统加固请用 server-hardening）；
-#         本机 UFW / firewalld 已启用时只放行所部署组件的端口；所有密钥只写入本机与导出目录。
+#   本机 UFW / firewalld 已启用时，自动放行所部署组件的端口；密钥保存在本机与导出目录。
 # =============================================================================
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -53,7 +52,7 @@ GOPROXY_URL=""; GO_SUMDB=sum.golang.org; DERP_PORT=0; STUN_PORT=0; DERP_CERT_DAY
 DERP_REGION_ID=0; DERP_REGION_CODE=""; DERP_REGION_NAME=""; DERP_OMIT=0; DERP_IPV6=none
 DERP_CERTNAME=""; DERP_USER=derper
 
-# TCP BBR（部署时默认开启）
+# TCP BBR
 BBR_DESC=""
 
 # ----------------------------------------------------------------- 输出交互 ----
@@ -248,7 +247,7 @@ detect_local_firewall() {
     if [[ -n $kind ]]; then
         note "本机 $kind 已启用：各组件部署完成后，自动放行上表中的 TCP / UDP 端口"
     elif systemctl is-active --quiet nftables.service 2>/dev/null; then
-        warn '本机防火墙 nftables 正在运行，请确认上述端口已放行（本脚本只自动处理 UFW 与 firewalld）。'
+        warn '本机防火墙 nftables 正在运行，请在 nftables 中放行上述端口。'
     fi
     return 0
 }
@@ -417,7 +416,7 @@ run_apt() {
     return "$rc"
 }
 
-# 更新软件包索引（不升级系统）；force：已更新过时也重新更新
+# 更新软件包索引；force：已更新过时也重新更新
 pkg_update() {
     if (( PKG_UPDATED )) && [[ ${1-} != force ]]; then return 0; fi
     if [[ $PKG == dnf ]]; then
@@ -1003,7 +1002,7 @@ preflight() {
     flock -n 9 || die '另一个部署脚本正在运行。'
 }
 
-# 启动后先更新软件源（只刷新软件包索引，不升级系统）
+# 启动后先更新软件源（刷新软件包索引）
 update_sources() {
     PHASE='更新软件源'
     if pkg_update; then
@@ -1569,8 +1568,8 @@ apply_hostname() {
 }
 
 # ------------------------------------------------------------------- BBR ----
-# 默认开启 TCP BBR，不询问：改善 DERP（TCP）中继流量。
-# 在启动服务前执行，让之后建立的连接都使用 BBR。系统不支持时只提示，不中断部署。
+# 开启 TCP BBR：改善 DERP（TCP）中继流量。
+# 在启动服务前执行，让之后建立的连接都使用 BBR。系统不支持时跳过。
 enable_bbr() {
     PHASE='开启 BBR'
     step '开启 TCP BBR'
@@ -1579,7 +1578,7 @@ enable_bbr() {
     { printf 'bbr\n' > /proc/sys/net/ipv4/tcp_congestion_control; } 2>/dev/null || true
     if [[ $(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null) != bbr ]]; then
         BBR_DESC='未开启（系统不支持）'
-        warn '无法开启 BBR（内核不支持，或 OpenVZ / LXC 等容器不允许修改），已跳过，不影响部署。'
+        warn '无法开启 BBR（内核不支持，或 OpenVZ / LXC 等容器不允许修改），已跳过。'
         return 0
     fi
     # 开机时自动加载模块并开启
@@ -1969,14 +1968,13 @@ self_test() {
     py hostname-valid 'node-01' || die '自检异常：合法主机名被拒绝。'
     ! py hostname-valid 'bad;name' || die '自检异常：非法主机名被接受。'
     ok '自检通过：系统识别、项目名称与导出目录、DERP 证书指纹、Tailscale ACL、hosts 与输入校验'
-    printf '自检不修改系统，不测试网络连通性。\n'
 }
 
 # ------------------------------------------------------------------ 主流程 ----
 usage() {
     printf '用法：\n'
     printf '  bash deploy.sh               交互式部署 Tailscale（Peer Relay、自建 DERP）\n'
-    printf '  bash deploy.sh --self-test   在临时目录生成配置并自检，不修改系统\n'
+    printf '  bash deploy.sh --self-test   在临时目录生成配置并自检\n'
     printf '  bash deploy.sh --help        显示本帮助\n'
     printf '支持 %s（amd64、arm64），需要 root 在交互式终端运行。\n' "$OS_SUPPORTED"
     printf '离线包放在脚本同一目录即可识别，详见 README.md。\n'
