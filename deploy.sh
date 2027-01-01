@@ -49,7 +49,7 @@ RELAY_ENABLE=0; RELAY_PORT=0; RELAY_STATIC=0
 # DERP
 GO_SRC=""; GO_LOCAL=""; GO_BASE=""; GO_BIN=""; KEEP_GO=0
 GOPROXY_URL=""; GO_SUMDB=sum.golang.org; DERP_PORT=0; STUN_PORT=0; DERP_CERT_DAYS=3650
-DERP_REGION_ID=0; DERP_REGION_CODE=""; DERP_REGION_NAME=""; DERP_OMIT=0; DERP_IPV6=none
+DERP_REGION_ID=0; DERP_REGION_CODE=""; DERP_REGION_NAME=""; DERP_OMIT=0
 DERP_CERTNAME=""; DERP_USER=derper
 
 # TCP BBR
@@ -234,9 +234,6 @@ firewall_text() {
     done
     if (( WANT_DERP )); then
         printf '  %-6s %-7s %s\n' 'ICMP' '-' '必须：DERP 需要（入站与出站）'
-    fi
-    if (( WANT_DERP )) && [[ $DERP_IPV6 != none ]]; then
-        printf '  DERP 的端口与 ICMP 需同时放行 IPv6（%s）。\n' "$DERP_IPV6"
     fi
     if (( udp )); then printf '  UDP 端口的放行规则须选择 UDP 协议。\n'; fi
 }
@@ -520,7 +517,7 @@ py() { python3 "$HELPER" "$@"; }
 make_helper() {
     HELPER="$WORK/helper.py"
     cat > "$HELPER" <<'PY'
-import sys, re, json, tarfile, pathlib, ipaddress, hashlib, base64, shutil
+import sys, re, json, tarfile, pathlib, hashlib, base64, shutil
 
 P = pathlib.Path
 MAX_FILE = 512 * 1024 * 1024
@@ -548,14 +545,6 @@ def read_fields():
     if len(parts) % 2:
         fail('内部字段流不完整')
     return dict(zip(parts[::2], parts[1::2]))
-
-
-def public_v4(s):
-    try:
-        a = ipaddress.ip_address(s.strip())
-    except ValueError:
-        return False
-    return a.version == 4 and a.is_global and not a.is_multicast
 
 
 def clean_name(name):
@@ -681,7 +670,7 @@ def derp_region_lines(c, ind):
         t + '\t\t\t"RegionID": %d,' % rid,
         t + '\t\t\t"HostName": %s,' % q(c['server_ip']),
         t + '\t\t\t"IPv4":     %s,' % q(c['server_ip']),
-        t + '\t\t\t"IPv6":     %s,' % q(c.get('server_ip6') or 'none'),
+        t + '\t\t\t"IPv6":     %s,' % q('none'),
         t + '\t\t\t"DERPPort": %d,' % int(c['derp_port']),
         t + '\t\t\t"STUNPort": %d,' % int(c['stun_port']),
         t + '\t\t\t"CertName": %s' % q(c['cert_name']),
@@ -866,15 +855,7 @@ def main():
     if not a:
         fail('缺少子命令')
     cmd, args = a[0], a[1:]
-    if cmd == 'ipv4':
-        sys.exit(0 if public_v4(args[0]) else 1)
-    elif cmd == 'ipv6':
-        try:
-            a6 = ipaddress.IPv6Address(args[0].strip())
-        except ValueError:
-            sys.exit(1)
-        sys.exit(0 if a6.is_global and not a6.is_multicast and not a6.ipv4_mapped else 1)
-    elif cmd == 'ts-self':
+    if cmd == 'ts-self':
         # tailscale status --json → 第一行：本机是否带指定标签（1/0）；第二行：唯一的登录账号（无法确定时为空）
         try:
             d = json.loads(sys.stdin.read())
@@ -1120,29 +1101,74 @@ collect_components() {
     if yesno '部署自建 DERP 中继（derper）？' y; then WANT_DERP=1; fi
 }
 
+# 是否为公网 IPv4（排除内网、CGNAT、回环、链路本地、组播与保留地址）
+is_public_v4() {
+    local o='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])' a b c
+    [[ "$1" =~ ^${o}\.${o}\.${o}\.${o}$ ]] || return 1
+    a=${BASH_REMATCH[1]}; b=${BASH_REMATCH[2]}; c=${BASH_REMATCH[3]}
+    if (( a == 0 || a == 10 || a == 127 || a >= 224 )); then return 1; fi
+    case "${a}.${b}" in
+        169.254|192.168|198.18|198.19) return 1 ;;
+        100.*) if (( b >= 64 && b <= 127 )); then return 1; fi ;;
+        172.*) if (( b >= 16 && b <= 31 )); then return 1; fi ;;
+    esac
+    case "${a}.${b}.${c}" in
+        192.0.0|192.0.2|192.88.99|198.51.100|203.0.113) return 1 ;;
+    esac
+    return 0
+}
+
+# 本机网卡上的公网 IPv4：默认路由使用的地址优先，其次是其他网卡上的地址；没有时返回 1
+nic_public_v4() {
+    local ip
+    while read -r ip; do
+        if is_public_v4 "$ip"; then
+            printf '%s' "$ip"
+            return 0
+        fi
+    done < <(
+        ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}' || true
+        ip -4 -o addr show scope global 2>/dev/null | awk '{split($4, p, "/"); print p[1]}' || true
+    )
+    return 1
+}
+
+# 公网出口 IPv4（云服务器常见 NAT，网卡上只有内网地址）：依次查询多个外部服务，
+# 其中 4.ipw.cn、myip.ipip.net 在中国大陆可用；全部失败时返回 1
+query_public_v4() {
+    local url text ip
+    for url in https://api.ipify.org https://4.ipw.cn https://myip.ipip.net https://ipv4.icanhazip.com https://ifconfig.me/ip; do
+        if command -v curl >/dev/null 2>&1; then
+            text="$(curl --noproxy '*' -4 -fsS --connect-timeout 3 --max-time 5 "$url" 2>/dev/null)" || continue
+        elif command -v wget >/dev/null 2>&1; then
+            text="$(wget --no-proxy -4 -qO- -T 5 -t 1 "$url" 2>/dev/null)" || continue
+        else
+            return 1
+        fi
+        while read -r ip; do
+            if is_public_v4 "$ip"; then
+                printf '%s' "$ip"
+                return 0
+            fi
+        done < <(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' <<< "$text" || true)
+    done
+    return 1
+}
+
 # ensure_server_ip [inline]：inline 表示在当前步骤内询问，不另起一步
 ensure_server_ip() {
-    local cand="" a v url
+    local cand=""
     if [[ -n $SERVER_IP ]]; then return 0; fi
     if [[ ${1-} == inline ]]; then sub '服务器公网 IPv4'; else step '服务器公网 IPv4'; fi
-    while read -r a; do
-        if py ipv4 "$a"; then cand=$a; break; fi
-    done < <({ ip -4 -o addr show scope global 2>/dev/null || true; } | awk '{split($4, p, "/"); print p[1]}')
-    if [[ -n $cand ]]; then
+    if cand=$(nic_public_v4); then
         note "检测到公网 IPv4：$cand"
     else
         note '本机网卡无公网 IPv4，正在查询公网出口地址……'
-        # 多个来源依次尝试；4.ipw.cn、myip.ipip.net 在中国大陆可用
-        for url in https://api.ipify.org https://4.ipw.cn https://myip.ipip.net https://ipv4.icanhazip.com; do
-            v=$(curl --noproxy '*' -4 -fsS --connect-timeout 3 --max-time 5 "$url" 2>/dev/null \
-                | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -n 1 || true)
-            if [[ -n $v ]] && py ipv4 "$v"; then cand=$v; break; fi
-        done
-        if [[ -n $cand ]]; then note "公网出口地址：$cand"; else warn '公网出口地址查询失败，请手动输入。'; fi
+        if cand=$(query_public_v4); then note "公网出口地址：$cand"; else warn '公网出口地址查询失败，请手动输入。'; fi
     fi
     while :; do
         ask SERVER_IP '服务器公网 IPv4（请与服务商控制台核对）' "$cand"
-        if py ipv4 "$SERVER_IP"; then break; fi
+        if is_public_v4 "$SERVER_IP"; then break; fi
         warn '请输入有效的公网 IPv4 地址。'
     done
 }
@@ -1224,7 +1250,7 @@ ask_ts_authkey() {
 }
 
 collect_derp() {
-    local def code sel v6
+    local def code sel
     local -a args=()
     step '自建 DERP 中继'
     FW_COMP=derp
@@ -1279,12 +1305,6 @@ collect_derp() {
     sub '端口'
     ask_port DERP_PORT 'DERP HTTPS 端口' 8443 TCP open
     ask_port STUN_PORT 'DERP STUN 端口' 3478 UDP open
-    DERP_IPV6=none
-    v6=$(detect_ipv6)
-    if [[ -n $v6 ]]; then
-        note "检测到公网 IPv6：$v6"
-        if yesno 'DERP 同时使用该 IPv6 地址？（上述端口需在服务商云防火墙 / 安全组同样放行 IPv6）' y; then DERP_IPV6=$v6; fi
-    fi
 
     sub '区域'
     code=${NEW_HOST,,}
@@ -1345,8 +1365,7 @@ show_summary() {
         sub 'DERP'
         printf '  derper       : 本机编译；%s；Go 模块：%s；校验数据库 %s\n' "$go_desc" \
             "$( if [[ $GOPROXY_URL == direct ]]; then printf '不经代理（direct）'; else printf 'GOPROXY %s' "$GOPROXY_URL"; fi )" "$GO_SUMDB"
-        printf '  HTTPS        : TCP %s；STUN：UDP %s；IPv6：%s；证书：%s 天\n' "$DERP_PORT" "$STUN_PORT" \
-            "$( if [[ $DERP_IPV6 == none ]]; then printf '不使用'; else printf '%s' "$DERP_IPV6"; fi )" "$DERP_CERT_DAYS"
+        printf '  HTTPS        : TCP %s；STUN：UDP %s；证书：%s 天\n' "$DERP_PORT" "$STUN_PORT" "$DERP_CERT_DAYS"
         printf '  DERP 区域    : %s / %s / %s；仅使用自建 DERP：%s\n' "$DERP_REGION_ID" "$DERP_REGION_CODE" "$DERP_REGION_NAME" "$(yn "$DERP_OMIT")"
     fi
     frame_close
@@ -1378,22 +1397,12 @@ acl_fields() {
         date "$(date '+%Y-%m-%d %H:%M')" hostname "$TS_HOSTNAME" ts_ip "$TS_IP4" owner "$TS_OWNER" \
         relay "$RELAY_ENABLE" derp "$WANT_DERP" omit "$DERP_OMIT" \
         region_id "$DERP_REGION_ID" region_code "$DERP_REGION_CODE" region_name "$DERP_REGION_NAME" \
-        server_ip "$SERVER_IP" server_ip6 "$DERP_IPV6" derp_port "$DERP_PORT" stun_port "$STUN_PORT" \
+        server_ip "$SERVER_IP" derp_port "$DERP_PORT" stun_port "$STUN_PORT" \
         cert_name "$DERP_CERTNAME"
 }
 
 render_acl() { acl_fields | py build-acl "$1"; }
 render_region() { acl_fields | py build-derp-region "$1"; }
-
-# 第一个公网 IPv6 地址（网卡上 scope global，排除临时、未就绪地址与内网地址）
-detect_ipv6() {
-    local a
-    while read -r a; do
-        a=${a%%/*}
-        if py ipv6 "$a"; then printf '%s' "$a"; return 0; fi
-    done < <(ip -6 -o addr show scope global -deprecated -tentative 2>/dev/null | awk '{print $4}' || true)
-    return 0
-}
 
 # ------------------------------------------------- 下载阶段（不修改系统）----
 # 官方 APT 软件源（Debian / Ubuntu）
@@ -1869,7 +1878,6 @@ write_summary_file() {
         if (( DONE_DERP )); then
             printf '\n[DERP] 服务状态：%s（运行身份：%s）\n' "$(svc_state derper.service)" "$DERP_USER"
             printf '  HTTPS        : %s:%s（TCP）；STUN：%s:%s（UDP）\n' "$SERVER_IP" "$DERP_PORT" "$SERVER_IP" "$STUN_PORT"
-            if [[ $DERP_IPV6 != none ]]; then printf '  IPv6         : %s\n' "$DERP_IPV6"; fi
             printf '  RegionID     : %s；证书指纹：%s\n' "$DERP_REGION_ID" "$DERP_CERTNAME"
             printf '  区域片段     : %s/derp-region-%s.txt（多台 VPS 合并 derpMap 用）\n' "$EXPORT_ROOT" "$DERP_REGION_ID"
         fi
@@ -1946,15 +1954,13 @@ self_test() {
 
     TS_HOSTNAME=test-server; TS_IP4=100.64.0.1; RELAY_ENABLE=1; WANT_DERP=1; DERP_OMIT=0
     DERP_REGION_ID=901; DERP_REGION_CODE=test; DERP_REGION_NAME='Test DERP'; DERP_PORT=8443; STUN_PORT=3478
-    DERP_IPV6=2001:db8::10; TS_OWNER=owner@example.com
+    TS_OWNER=owner@example.com
     render_acl "$WORK/acl.json"
     render_region "$WORK/derp-region-901.txt"
     grep -q '"owner@example.com:3389"' "$WORK/acl.json" || die '自检异常：ACL 缺少 tests。'
-    RELAY_ENABLE=0; WANT_DERP=0; DERP_IPV6=none; TS_OWNER=''
+    RELAY_ENABLE=0; WANT_DERP=0; TS_OWNER=''
     render_acl "$WORK/acl-min.json"
     grep -q '^	// "tests": \[' "$WORK/acl-min.json" || die '自检异常：未识别登录账号时 tests 应为注释。'
-    py ipv6 2001:4860:4860::8888 || die '自检异常：公网 IPv6 校验失败。'
-    ! py ipv6 fd00::1 || die '自检异常：内网 IPv6 被当成公网地址。'
     [[ $(printf '{"Self":{"Tags":["tag:relay"],"UserID":2},"User":{"1":{"LoginName":"owner@example.com"},"2":{"LoginName":"tagged-devices"}}}' \
         | py ts-self tag:relay) == $'1\nowner@example.com' ]] || die '自检异常：标签与登录账号识别不正确。'
 
@@ -1962,9 +1968,10 @@ self_test() {
     py hosts "$WORK/hosts.in" "$WORK/hosts.out" newhost
     grep -q $'^127.0.1.1\tnewhost debian alias$' "$WORK/hosts.out" || die '自检异常：hosts 处理结果不正确。'
     grep -q '10.0.0.2 keep-me # custom' "$WORK/hosts.out" || die '自检异常：hosts 丢失了自定义条目。'
-    ! py ipv4 10.0.0.1 || die '自检异常：私有地址被当成公网地址。'
-    ! py ipv4 100.64.0.1 || die '自检异常：CGNAT 地址被当成公网地址。'
-    py ipv4 8.8.8.8 || die '自检异常：公网地址校验失败。'
+    for a in 10.0.0.1 172.16.0.1 192.168.1.1 100.64.0.1 127.0.0.1 169.254.1.1 198.18.0.1 203.0.113.1 224.0.0.1 2001:4860:4860::8888 8.8.8; do
+        ! is_public_v4 "$a" || die "自检异常：$a 被当成公网 IPv4。"
+    done
+    is_public_v4 8.8.8.8 || die '自检异常：公网地址校验失败。'
     py hostname-valid 'node-01' || die '自检异常：合法主机名被拒绝。'
     ! py hostname-valid 'bad;name' || die '自检异常：非法主机名被接受。'
     ok '自检通过：系统识别、项目名称与导出目录、DERP 证书指纹、Tailscale ACL、hosts 与输入校验'
