@@ -48,7 +48,7 @@ curl -fsSL -o deploy.sh https://raw.githubusercontent.com/Xrotor-dev/tailscale-d
 | DERP STUN | UDP 3478 | 部署 DERP 时必须 |
 | ICMP | — | 部署 DERP 时必须（入站与出站） |
 
-- 在服务商云防火墙 / 安全组放行；UDP 端口按 UDP 协议放行；DERP 使用 IPv6 时同时放行 IPv6
+- 在服务商云防火墙 / 安全组放行；UDP 端口按 UDP 协议放行
 - 本机 UFW 或 firewalld 已启用时，脚本在各组件部署完成后自动放行对应端口（UFW 规则注释 `tailscale-deploy:组件`，firewalld 服务名 `tailscale-deploy-组件`，组件为 `ts` / `derp`）
 
 ## 部署后
