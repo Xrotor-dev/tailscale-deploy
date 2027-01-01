@@ -131,7 +131,7 @@ ask_int() {
             printf -v "$__dest" '%s' "$((10#$__value))"
             return 0
         fi
-        warn "请输入 ${__min}～${__max} 之间的整数"
+        warn "请输入 ${__min}～${__max} 之间的整数。"
     done
 }
 
@@ -182,7 +182,7 @@ port_claimed() {
     return 1
 }
 
-# port_busy 协议 端口：本机是否已有其它程序监听该端口
+# port_busy 协议 端口：本机是否已有其他程序监听该端口
 # （本脚本部署的 derper / tailscaled 除外：重新部署时会重启它们）
 port_busy() {
     local flag=t out
@@ -196,18 +196,18 @@ ask_port() {
     local __dest=$1 __label=$2 __default=$3 __proto=$4 __scope=$5
     local __hint __v
     case $__scope in
-        open)    __hint="${__proto}，需在主机商防火墙/安全组放行" ;;
-        suggest) __hint="${__proto}，建议在主机商防火墙/安全组放行" ;;
+        open)    __hint="${__proto}，需在服务商云防火墙 / 安全组放行" ;;
+        suggest) __hint="${__proto}，建议在服务商云防火墙 / 安全组放行" ;;
         *) die '内部错误：未知的端口类型。' ;;
     esac
     while :; do
         ask_int __v "$__label（$__hint）" "$__default" 1 65535
         if port_claimed "$__proto" "$__v"; then
-            warn "${__proto} ${__v} 已分配给其它服务。"
+            warn "${__proto} ${__v} 已分配给其他服务。"
             continue
         fi
         if port_busy "$__proto" "$__v"; then
-            warn "${__proto} ${__v} 已被本机其它程序占用。"
+            warn "${__proto} ${__v} 已被本机其他程序占用。"
             continue
         fi
         CLAIMED+=("$__proto:$__v")
@@ -223,8 +223,8 @@ ask_port() {
 
 firewall_text() {
     local l proto port need purpose comp udp=0
-    printf '  主机商防火墙 / 安全组需放行的入站规则：\n'
-    printf '  %-6s %-7s %s\n' 'PROTO' 'PORT' '要求 / 用途'
+    printf '  服务商云防火墙 / 安全组需放行的入站规则：\n'
+    printf '  协议   端口    要求 / 用途\n'
     if (( ${#FW_LINES[@]} == 0 )); then
         printf '  （无）\n'
     fi
@@ -239,14 +239,14 @@ firewall_text() {
     if (( WANT_DERP )) && [[ $DERP_IPV6 != none ]]; then
         printf '  DERP 的端口与 ICMP 需同时放行 IPv6（%s）。\n' "$DERP_IPV6"
     fi
-    if (( udp )); then printf '  UDP 端口须按 UDP 协议放行。\n'; fi
+    if (( udp )); then printf '  UDP 端口的放行规则须选择 UDP 协议。\n'; fi
 }
 
 detect_local_firewall() {
     local kind
     kind=$(fw_active)
     if [[ -n $kind ]]; then
-        note "本机 $kind 已启用：各组件部署完成后，自动放行上表中的 TCP / UDP 端口。"
+        note "本机 $kind 已启用：各组件部署完成后，自动放行上表中的 TCP / UDP 端口"
     elif systemctl is-active --quiet nftables.service 2>/dev/null; then
         warn '本机防火墙 nftables 正在运行，请确认上述端口已放行（本脚本只自动处理 UFW 与 firewalld）。'
     fi
@@ -325,8 +325,8 @@ on_exit() {
     trap - ERR
     set +e
     if ! restore_policy; then
-        printf '\n[错误] 临时服务启动策略未恢复，已保留工作目录：%s\n' "$WORK" >&2
-        printf '请用其中的 policy-rc.d.saved 恢复 /usr/sbin/policy-rc.d（原先不存在时删除该文件）。\n' >&2
+        printf '\n%s 临时服务启动策略未恢复，已保留工作目录：%s\n' "${RED}[错误]${NC}" "$WORK" >&2
+        printf '请用其中的 policy-rc.d.saved 恢复 /usr/sbin/policy-rc.d（备份文件不存在时，直接删除 policy-rc.d）。\n' >&2
         exit "$status"
     fi
     if (( status != 0 && EXPORTED )); then
@@ -352,7 +352,7 @@ pkg_installed() {
     fi
 }
 
-# 系统自动更新（apt-daily / unattended-upgrades）或其它 apt/dpkg 进程是否在运行
+# 系统自动更新（apt-daily / unattended-upgrades）或其他 apt/dpkg 进程是否在运行
 # （unattended-upgrades 由 apt-daily-upgrade.service 运行；不按进程名 unattended-upgr 判断，
 #   因为常驻的 unattended-upgrade-shutdown 进程也叫这个名字，会导致一直等待）
 apt_busy() {
@@ -370,14 +370,14 @@ apt_busy() {
 wait_apt_idle() {
     local waited=0
     if ! apt_busy; then return 0; fi
-    warn '系统自动更新（apt-daily / unattended-upgrades）或其它 apt 进程正在运行，等待结束。'
+    warn '系统自动更新（apt-daily / unattended-upgrades）或其他 apt 进程正在运行，等待结束。'
     while apt_busy; do
         sleep 10
         waited=$((waited + 10))
         if (( waited % 60 == 0 )); then note "已等待 $((waited / 60)) 分钟"; fi
         if (( waited % 900 == 0 )) && ! yesno '继续等待？' y; then return 1; fi
     done
-    ok '其它 apt 进程已结束'
+    ok '其他 apt 进程已结束'
 }
 
 # apt 输出过滤：显示下载、安装与错误行；
@@ -710,7 +710,7 @@ def build_acl(out, c):
     a('// 由 deploy.sh 生成于 %s。本机：%s（Tailscale IP %s，标签 %s）' % (c['date'], c['hostname'], c['ts_ip'], RELAY_TAG))
     a('//')
     a('// 格式：HuJSON（允许 // 注释的 JSON）。')
-    a('// 使用：在 https://login.tailscale.com/admin/acls 的 JSON editor 中整份替换后保存。')
+    a('// 使用：在 https://login.tailscale.com/admin/acls 的 JSON editor 中替换全部内容并保存（会覆盖现有策略）。')
     if derp:
         a('// 多台 VPS：只粘贴第一台的本文件；其余各台把各自的 derp-region-<RegionID>.txt 合并到 derpMap → Regions。')
     a('{')
@@ -794,7 +794,7 @@ def build_acl(out, c):
     if not owner:
         a('')
         a(test_note)
-        a('\t// 未能识别 Tailscale 登录账号：将 <登录账号> 换成登录账号后取消注释')
+        a('\t// 未能识别 Tailscale 登录账号：将 <登录账号> 替换为登录账号后取消注释')
         L.extend('\t// ' + l[1:] for l in tests)
     a('}')
     text = '\n'.join(L) + '\n'
@@ -900,7 +900,7 @@ def main():
     elif cmd == 'first-hex':
         m = re.search(r'\b[0-9a-fA-F]{64}\b', P(args[0]).read_text(encoding='utf-8', errors='replace'))
         if not m:
-            fail('没有 SHA256')
+            fail('缺少 SHA256')
         print(m.group(0).lower())
     elif cmd == 'go-latest':
         data = json.loads(P(args[0]).read_text(encoding='utf-8'))
@@ -914,7 +914,7 @@ def main():
                         and re.fullmatch(r'go[0-9][0-9A-Za-z.]*\.%s-%s\.tar\.gz' % (args[1], args[2]), f['filename']):
                     print(rel['version'], f['filename'], f['sha256'])
                     return
-        fail('没有找到匹配的 Go 安装包')
+        fail('未找到匹配的 Go 安装包')
     elif cmd == 'ts-json-version':
         d = json.loads(P(args[0]).read_text(encoding='utf-8'))
         v = str(d.get('TarballsVersion') or d.get('Version') or '')
@@ -941,7 +941,7 @@ def main():
             if best is None or key > best[0]:
                 best = (key, ver, fn, size, sha.lower())
         if best is None:
-            fail('索引中没有 %s' % args[1])
+            fail('索引中缺少 %s' % args[1])
         print(*best[1:])
     elif cmd == 'pgp-check':
         b = P(args[0]).read_bytes()
@@ -1011,7 +1011,7 @@ update_sources() {
         return 0
     fi
     warn '软件源更新失败（见上方输出）。'
-    if ! yesno '仍然继续？（使用现有软件包索引）' n; then die '已退出，系统未修改。'; fi
+    if ! yesno '使用现有的软件包索引继续？' n; then die '已退出，系统未修改。'; fi
     PKG_UPDATED=1
 }
 
@@ -1049,10 +1049,10 @@ scan_offline() {
         note "离线包（$SCRIPT_DIR）："
         printf '         %s\n' "${all[@]##*/}"
     else
-        note '未找到离线包，安装包将在线下载。'
+        note '未找到离线包，安装包将在线下载'
     fi
     if [[ -n ${SSH_CONNECTION:-} && -z ${TMUX:-} && ${TERM:-} != screen* ]]; then
-        note '建议在 tmux / screen 中运行，防止 SSH 断线中断部署。'
+        note '建议在 tmux / screen 中运行，防止 SSH 断线中断部署'
     fi
 }
 
@@ -1086,13 +1086,13 @@ collect_project() {
             continue
         fi
         if ! project_dir_free "$PROJECT"; then
-            warn "/root/$PROJECT 已存在，且不是本脚本的导出目录；请换一个项目名称。"
+            warn "/root/$PROJECT 已存在，且不是本脚本的导出目录；请更换项目名称。"
             continue
         fi
         break
     done
     EXPORT_ROOT=/root/$PROJECT
-    if [[ -d $EXPORT_ROOT ]]; then note "导出目录 $EXPORT_ROOT 已存在，同名文件将被覆盖。"; fi
+    if [[ -d $EXPORT_ROOT ]]; then note "导出目录 $EXPORT_ROOT 已存在，同名文件将被覆盖"; fi
 }
 
 collect_hostname() {
@@ -1101,24 +1101,24 @@ collect_hostname() {
     if [[ -z $CURRENT_HOST ]]; then CURRENT_HOST=$(hostname); fi
     NEW_HOST=$CURRENT_HOST
     note "当前主机名：$CURRENT_HOST"
-    if yesno '是否修改系统主机名？' n; then
+    if yesno '修改系统主机名？' n; then
         while :; do
             ask NEW_HOST '新主机名（字母、数字、连字符，1～63 位，不能以连字符开头或结尾）' ''
             if py hostname-valid "$NEW_HOST"; then break; fi
-            warn '主机名格式不正确。'
+            warn '主机名格式不正确：只能包含字母、数字、连字符，且首尾须为字母或数字。'
         done
         if [[ $NEW_HOST != "$CURRENT_HOST" ]]; then CHANGE_HOST=1; fi
         if (( CHANGE_HOST )) && { [[ -d /etc/cloud ]] || command -v cloud-init >/dev/null 2>&1; }; then
             PRESERVE_CLOUD=1
-            note '检测到 cloud-init，将设置 preserve_hostname，防止重启后主机名被还原。'
+            note '检测到 cloud-init，将设置 preserve_hostname，防止重启后主机名被还原'
         fi
     fi
 }
 
 collect_components() {
     step '选择组件'
-    hint 'Tailscale 节点必定部署（默认开启 Peer Relay）。'
-    if yesno '同时部署自建 DERP 中继（derper）？' y; then WANT_DERP=1; fi
+    hint 'Tailscale 节点为必选组件；自建 DERP 中继为可选组件。'
+    if yesno '部署自建 DERP 中继（derper）？' y; then WANT_DERP=1; fi
 }
 
 # ensure_server_ip [inline]：inline 表示在当前步骤内询问，不另起一步
@@ -1130,19 +1130,19 @@ ensure_server_ip() {
         if py ipv4 "$a"; then cand=$a; break; fi
     done < <({ ip -4 -o addr show scope global 2>/dev/null || true; } | awk '{split($4, p, "/"); print p[1]}')
     if [[ -n $cand ]]; then
-        note "网卡上找到公网地址：$cand"
+        note "检测到公网 IPv4：$cand"
     else
-        note '网卡上无公网 IPv4（1:1 NAT），查询出口地址。'
+        note '本机网卡无公网 IPv4，正在查询公网出口地址……'
         # 多个来源依次尝试；4.ipw.cn、myip.ipip.net 在中国大陆可用
         for url in https://api.ipify.org https://4.ipw.cn https://myip.ipip.net https://ipv4.icanhazip.com; do
             v=$(curl --noproxy '*' -4 -fsS --connect-timeout 3 --max-time 5 "$url" 2>/dev/null \
                 | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -n 1 || true)
             if [[ -n $v ]] && py ipv4 "$v"; then cand=$v; break; fi
         done
-        if [[ -n $cand ]]; then note "查询结果：$cand"; else warn '查询失败，请手动输入。'; fi
+        if [[ -n $cand ]]; then note "公网出口地址：$cand"; else warn '公网出口地址查询失败，请手动输入。'; fi
     fi
     while :; do
-        ask SERVER_IP '服务器公网 IPv4（请与主机商控制台核对）' "$cand"
+        ask SERVER_IP '服务器公网 IPv4（请与服务商控制台核对）' "$cand"
         if py ipv4 "$SERVER_IP"; then break; fi
         warn '请输入有效的公网 IPv4 地址。'
     done
@@ -1191,7 +1191,7 @@ collect_tailscale() {
     while :; do
         ask TS_HOSTNAME '本机在 tailnet 中的名称' "$NEW_HOST"
         if py hostname-valid "$TS_HOSTNAME"; then break; fi
-        warn '名称格式不正确（字母、数字、连字符）。'
+        warn '名称格式不正确：只能包含字母、数字、连字符，且首尾须为字母或数字。'
     done
 
     sub 'Peer Relay 中继'
@@ -1201,15 +1201,15 @@ collect_tailscale() {
         ask_port RELAY_PORT 'Peer Relay 端口' 40000 UDP open
     fi
 
-    sub '其它设置'
+    sub '其他设置'
     TS_ACCEPT_DNS=0; TS_SSH=0
     other='不接受 tailnet DNS；不开启 Tailscale SSH'
     if (( RELAY_ENABLE )); then other+='；Peer Relay 自动发现公网地址'; fi
     recommend "$other"
-    if ! yesno '使用推荐的其它设置？' y; then
+    if ! yesno '使用推荐设置？' y; then
         if yesno '接受 tailnet DNS（MagicDNS）？' n; then TS_ACCEPT_DNS=1; fi
         if yesno '开启 Tailscale SSH？' n; then TS_SSH=1; fi
-        if (( RELAY_ENABLE )) && yesno 'Peer Relay 通告静态地址（公网IP:端口）？' n; then
+        if (( RELAY_ENABLE )) && yesno 'Peer Relay 通告静态地址（公网 IP:端口）？' n; then
             ensure_server_ip inline
             RELAY_STATIC=1
         fi
@@ -1218,7 +1218,7 @@ collect_tailscale() {
 
 ask_ts_authkey() {
     while :; do
-        ask_hidden TS_AUTHKEY 'auth key（输入不显示）'
+        ask_hidden TS_AUTHKEY 'auth key（输入内容不显示）'
         if [[ $TS_AUTHKEY =~ ^tskey-[A-Za-z0-9_-]+$ ]]; then break; fi
         warn 'auth key 格式不正确，应以 tskey- 开头。'
     done
@@ -1251,13 +1251,13 @@ collect_derp() {
             while :; do
                 ask GO_BASE '镜像目录地址（https:// 开头、/ 结尾，其下直接是 go*.linux-*.tar.gz）' ''
                 if [[ $GO_BASE =~ ^https://[^[:space:]]+/$ ]]; then break; fi
-                warn '格式不正确。'
+                warn '地址格式不正确：须以 https:// 开头，以 / 结尾。'
             done
             ;;
     esac
-    hint 'Go 模块是编译 derper 需要的依赖；无论选哪种下载方式，都经 Go 官方校验数据库校验。'
+    hint 'Go 模块是编译 derper 所需的依赖；所有下载方式均通过 Go 官方校验数据库验证。'
     choose_key sel 'Go 模块下载方式（GOPROXY）：' official \
-        official  '默认：proxy.golang.org（Go 官方，不做任何设置时 Go 就用它）' \
+        official  'proxy.golang.org（Go 官方默认代理）' \
         direct    '不经代理：直接从各依赖的源码仓库下载（需要 git，较慢）' \
         goproxycn '经 https://goproxy.cn 下载（第三方，中国大陆可用）' \
         goproxyio '经 https://goproxy.io 下载（第三方）' \
@@ -1284,7 +1284,7 @@ collect_derp() {
     v6=$(detect_ipv6)
     if [[ -n $v6 ]]; then
         note "检测到公网 IPv6：$v6"
-        if yesno 'DERP 同时使用该 IPv6 地址？（上述端口需在主机商防火墙/安全组同样放行 IPv6）' y; then DERP_IPV6=$v6; fi
+        if yesno 'DERP 同时使用该 IPv6 地址？（上述端口需在服务商云防火墙 / 安全组同样放行 IPv6）' y; then DERP_IPV6=$v6; fi
     fi
 
     sub '区域'
@@ -1294,7 +1294,7 @@ collect_derp() {
     while :; do
         ask DERP_REGION_CODE 'RegionCode（小写字母、数字、连字符，最多 32 位）' "$code"
         if [[ $DERP_REGION_CODE =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then break; fi
-        warn '格式不正确。'
+        warn '格式不正确：只能包含小写字母、数字、连字符，且首位须为字母或数字。'
     done
     while :; do
         ask DERP_REGION_NAME 'RegionName（显示于 tailscale netcheck）' "$NEW_HOST"
@@ -1302,12 +1302,12 @@ collect_derp() {
         warn '名称不能为空，最多 64 个字符。'
     done
 
-    sub '其它设置'
+    sub '其他设置'
     DERP_CERT_DAYS=3650; DERP_OMIT=0
     recommend '证书 3650 天；保留官方 DERP；编译后不保留 Go'
-    if ! yesno '使用推荐的其它设置？' y; then
+    if ! yesno '使用推荐设置？' y; then
         ask_int DERP_CERT_DAYS 'DERP 自签证书有效天数' 3650 30 36500
-        if yesno '只使用自建 DERP（不使用官方 DERP）？' n; then DERP_OMIT=1; fi
+        if yesno '仅使用自建 DERP（禁用官方 DERP）？' n; then DERP_OMIT=1; fi
         if yesno '编译后保留 Go 到 /usr/local/go？' n; then KEEP_GO=1; fi
     fi
 }
@@ -1348,7 +1348,7 @@ show_summary() {
             "$( if [[ $GOPROXY_URL == direct ]]; then printf '不经代理（direct）'; else printf 'GOPROXY %s' "$GOPROXY_URL"; fi )" "$GO_SUMDB"
         printf '  HTTPS        : TCP %s；STUN：UDP %s；IPv6：%s；证书：%s 天\n' "$DERP_PORT" "$STUN_PORT" \
             "$( if [[ $DERP_IPV6 == none ]]; then printf '不使用'; else printf '%s' "$DERP_IPV6"; fi )" "$DERP_CERT_DAYS"
-        printf '  DERP 区域    : %s / %s / %s；只用自建：%s\n' "$DERP_REGION_ID" "$DERP_REGION_CODE" "$DERP_REGION_NAME" "$(yn "$DERP_OMIT")"
+        printf '  DERP 区域    : %s / %s / %s；仅使用自建 DERP：%s\n' "$DERP_REGION_ID" "$DERP_REGION_CODE" "$DERP_REGION_NAME" "$(yn "$DERP_OMIT")"
     fi
     frame_close
     printf '\n'
@@ -1411,7 +1411,7 @@ stage_ts_apt() {
     TS_DEB="$dir/tailscale_${ver}_${ARCH}.deb"
     note "下载 Tailscale $ver（约 $(( (size + 500000) / 1000000 )) MB，pkgs.tailscale.com）"
     fetch_big "https://pkgs.tailscale.com/stable/${OS_ID}/$file" "$TS_DEB" \
-        || die '已停止，系统未修改。'
+        || die '已停止，未部署任何组件。'
     [[ $(stat -c %s "$TS_DEB") == "$size" ]] || die 'Tailscale 安装包大小与软件源索引不符。'
     verify_sha256 "$TS_DEB" "$sum"
     TS_DEB_VER=$ver; TS_DEB_SHA=$sum; TS_TARGET_VER=$ver
@@ -1457,7 +1457,7 @@ stage_tailscale() {
                 tgz="$dir/tailscale_${ver}_${ARCH}.tgz"
                 note "下载 Tailscale $ver 静态包（pkgs.tailscale.com）"
                 fetch_big "https://pkgs.tailscale.com/stable/tailscale_${ver}_${ARCH}.tgz" "$tgz" \
-                    || die '已停止，系统未修改。'
+                    || die '已停止，未部署任何组件。'
                 fetch "https://pkgs.tailscale.com/stable/tailscale_${ver}_${ARCH}.tgz.sha256" "$dir/tgz.sha256" quiet \
                     || die '下载 Tailscale 校验文件失败。'
                 verify_sha256 "$tgz" "$(py first-hex "$dir/tgz.sha256")"
@@ -1588,7 +1588,7 @@ enable_bbr() {
     printf 'net.core.default_qdisc = fq\nnet.ipv4.tcp_congestion_control = bbr\n' > /etc/sysctl.d/99-bbr.conf
     chmod 644 /etc/modules-load.d/bbr.conf /etc/sysctl.d/99-bbr.conf
     BBR_DESC='已开启'
-    ok 'BBR 已开启，重启后仍然有效。'
+    ok 'BBR 已开启，重启后仍然有效'
 }
 
 ts_login() {
@@ -1601,7 +1601,7 @@ ts_login() {
         chmod 600 "$WORK/ts-authkey"
         args+=("--auth-key=file:$WORK/ts-authkey")
     else
-        note '请在 10 分钟内用浏览器打开下方链接完成登录。'
+        note '请在 10 分钟内用浏览器打开下方链接完成登录'
     fi
     while ! tailscale "${args[@]}"; do
         warn "Tailscale 登录未完成。提示 tags invalid or not permitted 时，先在 tailnet 策略的 tagOwners 中定义 $TS_TAG。"
@@ -1801,7 +1801,7 @@ install_derper() {
     systemctl restart derper.service || die 'derper 启动失败，请查看 journalctl -u derper。'
     if ! derp_selfcheck; then
         journalctl -u derper.service -n 20 --no-pager >&2 || true
-        die 'DERP 自检失败（HTTPS 没有响应，或证书指纹与预期不符）。'
+        die 'DERP 自检失败（HTTPS 无响应，或证书指纹与预期不符）。'
     fi
     systemctl enable derper.service >/dev/null 2>&1
     ok "DERP 已运行：HTTPS TCP $DERP_PORT，STUN UDP $STUN_PORT（运行身份：$DERP_USER）"
@@ -1814,7 +1814,7 @@ keep_go_install() {
         return 0
     fi
     mv "$WORK/goroot/go" /usr/local/go
-    # 解压时目录按 umask 077 建为 0700，放开读取与进入权限，其它用户才能使用 Go
+    # 解压时目录按 umask 077 建为 0700，放开读取与进入权限，其他用户才能使用 Go
     chmod -R go=rX /usr/local/go
     printf 'export PATH="$PATH:/usr/local/go/bin"\n' > /etc/profile.d/go-path.sh
     chmod 644 /etc/profile.d/go-path.sh
@@ -1825,9 +1825,9 @@ keep_go_install() {
 # 每个组件部署完成后立即导出对应文件，并刷新部署摘要
 export_dir() {
     if (( ! EXPORTED )); then
-        project_dir_free "$PROJECT" || die "$EXPORT_ROOT 已被其它程序占用（不是本脚本的导出目录），未写入。"
+        project_dir_free "$PROJECT" || die "$EXPORT_ROOT 已被其他程序占用（不是本脚本的导出目录），未写入。"
         install -d -m 700 "$EXPORT_ROOT"
-        printf '由 deploy.sh 创建的导出目录（含密钥）。\n' > "$EXPORT_ROOT/$EXPORT_MARK"
+        printf '由 deploy.sh 创建的导出目录（含网络配置信息）。\n' > "$EXPORT_ROOT/$EXPORT_MARK"
     fi
     EXPORTED=1
 }
@@ -1875,7 +1875,7 @@ write_summary_file() {
             printf '  区域片段     : %s/derp-region-%s.txt（多台 VPS 合并 derpMap 用）\n' "$EXPORT_ROOT" "$DERP_REGION_ID"
         fi
         if (( ${#FW_OPENED[@]} )); then
-            printf '\n  本机防火墙   : 已放行 %s' "${FW_OPENED[0]}"
+            printf '\n  本机防火墙   : %s 已放行：%s' "$(fw_active)" "${FW_OPENED[0]}"
             if (( ${#FW_OPENED[@]} > 1 )); then printf '、%s' "${FW_OPENED[@]:1}"; fi
             printf '\n'
         fi
@@ -1883,27 +1883,27 @@ write_summary_file() {
         printf '\n'
         firewall_text
         printf '\n下一步：\n'
-        printf '  %d. 在主机商防火墙 / 安全组按上表放行入站端口。\n' "$((n++))"
+        printf '  %d. 在服务商云防火墙 / 安全组按上表放行入站端口。\n' "$((n++))"
         printf '  %d. 用 scp / SFTP / WinSCP 下载 %s 中的文件。\n' "$((n++))" "$EXPORT_ROOT"
         if (( DONE_TS && ! TS_TAGGED )); then
             printf '  %d. Tailscale：在 https://login.tailscale.com/admin/machines 为 %s 添加标签 %s，并选择 Disable key expiry。\n' "$((n++))" "$TS_HOSTNAME" "$TS_TAG"
         fi
         if [[ -f $EXPORT_ROOT/tailscale-acl.json ]] && (( DONE_TS )); then
-            printf '  %d. Tailscale：打开 https://login.tailscale.com/admin/acls ，用 tailscale-acl.json 的内容整份替换并保存。\n' "$((n++))"
+            printf '  %d. Tailscale：打开 https://login.tailscale.com/admin/acls ，用 tailscale-acl.json 替换全部内容并保存（会覆盖现有策略）。\n' "$((n++))"
             if (( DONE_DERP )); then
-                printf '     已有其它 VPS 的策略时，不整份替换，只把 derp-region-%s.txt 合并到 derpMap → Regions。\n' "$DERP_REGION_ID"
+                printf '     已为其他 VPS 配置过策略时，不要替换，仅将 derp-region-%s.txt 合并到 derpMap → Regions。\n' "$DERP_REGION_ID"
             fi
             if [[ -z $TS_OWNER ]]; then
                 printf '     未能识别登录账号，tests 段为注释状态，按文件中的说明填写后启用。\n'
             fi
         fi
         if (( DONE_TS )); then
-            printf '  %d. 在 tailnet 内其它设备上验证：\n' "$((n++))"
+            printf '  %d. 在 tailnet 内其他设备上验证：\n' "$((n++))"
             if (( DONE_DERP )); then printf '       tailscale netcheck                   # 应列出 %s 及延迟\n' "$DERP_REGION_NAME"; fi
             printf '       tailscale ping %s\n' "$TS_HOSTNAME"
             if (( RELAY_ENABLE )); then printf '       tailscale status | grep peer-relay   # 经本机中继时可见\n'; fi
         fi
-        printf '  %d. %s 含密钥，下载后删除：rm -rf %s\n' "$((n++))" "$EXPORT_ROOT" "$EXPORT_ROOT"
+        printf '  %d. %s 含网络配置信息，下载后删除：rm -rf %s\n' "$((n++))" "$EXPORT_ROOT" "$EXPORT_ROOT"
     } > "$f"
     chmod 600 "$f"
 }
@@ -1939,7 +1939,7 @@ self_test() {
     : > "$WORK/root/mine/$EXPORT_MARK"
     project_dir_free new "$WORK/root" || die '自检异常：不存在的导出目录被拒绝。'
     project_dir_free mine "$WORK/root" || die '自检异常：本脚本的导出目录被拒绝。'
-    ! project_dir_free other "$WORK/root" || die '自检异常：其它程序的目录被当成导出目录。'
+    ! project_dir_free other "$WORK/root" || die '自检异常：其他程序的目录被当成导出目录。'
 
     DERP_CERT_DAYS=3650
     make_derp_cert "$WORK/derp/cert"
@@ -1968,7 +1968,7 @@ self_test() {
     py ipv4 8.8.8.8 || die '自检异常：公网地址校验失败。'
     py hostname-valid 'node-01' || die '自检异常：合法主机名被拒绝。'
     ! py hostname-valid 'bad;name' || die '自检异常：非法主机名被接受。'
-    ok '自检通过：系统识别、项目名称与导出目录、DERP 证书指纹、Tailscale ACL、hosts 与输入校验。'
+    ok '自检通过：系统识别、项目名称与导出目录、DERP 证书指纹、Tailscale ACL、hosts 与输入校验'
     printf '自检不修改系统，不测试网络连通性。\n'
 }
 
@@ -2012,7 +2012,7 @@ main() {
 
     show_summary
     if ! yesno '开始部署？' y; then
-        note '已取消，未部署任何组件。'
+        note '已取消，未部署任何组件'
         exit 0
     fi
 
