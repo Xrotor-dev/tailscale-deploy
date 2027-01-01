@@ -9,6 +9,8 @@
 #       bash deploy.sh --self-test   只在临时目录生成配置并自检，不修改系统
 #       bash deploy.sh --help
 #
+#   默认开启 TCP BBR（不询问；内核不支持时跳过，不影响部署）。
+#
 #   原则：不执行 apt upgrade；不修改 SSH 配置（系统加固请用 server-hardening）；
 #         本机 UFW 已启用时只放行所部署组件的端口；所有密钥只写入本机与导出目录。
 # =============================================================================
@@ -59,6 +61,9 @@ GO_SRC=""; GO_LOCAL=""; GO_BASE=""; GO_BIN=""; KEEP_GO=0
 GOPROXY_URL=""; GO_SUMDB=sum.golang.org; DERP_PORT=0; STUN_PORT=0; DERP_CERT_DAYS=3650
 DERP_REGION_ID=0; DERP_REGION_CODE=""; DERP_REGION_NAME=""; DERP_OMIT=0; DERP_IPV6=none
 DERP_CERTNAME=""; DERP_USER=derper
+
+# TCP BBR（部署时默认开启）
+BBR_DESC=""
 
 # ----------------------------------------------------------------- 输出交互 ----
 # 输出风格：[信息] 蓝、[完成] 绿、[注意] 黄、[错误] 红；「==> 标题」为步骤；「? 」开头为需要输入
@@ -2315,6 +2320,7 @@ show_summary() {
         printf '  主机名       : %s（不修改）\n' "$CURRENT_HOST"
     fi
     if [[ -n $SERVER_IP ]]; then printf '  公网 IPv4    : %s\n' "$SERVER_IP"; fi
+    printf '  TCP BBR      : 自动开启（系统不支持时跳过）\n'
     if (( WANT_FRP )); then
         sub 'frp'
         printf '  服务端安装包 : %s\n' "$frp_desc"
@@ -2631,6 +2637,29 @@ apply_hostname() {
         chmod 644 /etc/cloud/cloud.cfg.d/99-deploy-preserve-hostname.cfg
     fi
     ok "主机名已改为 $NEW_HOST"
+}
+
+# ------------------------------------------------------------------- BBR ----
+# 默认开启 TCP BBR，不询问：改善 VPS 发往两端的 TCP 中转流量。
+# 在启动服务前执行，让之后建立的连接都使用 BBR。系统不支持时只提示，不中断部署。
+enable_bbr() {
+    PHASE='开启 BBR'
+    step '开启 TCP BBR'
+    modprobe tcp_bbr >/dev/null 2>&1 || true
+    { printf 'fq\n' > /proc/sys/net/core/default_qdisc; } 2>/dev/null || true
+    { printf 'bbr\n' > /proc/sys/net/ipv4/tcp_congestion_control; } 2>/dev/null || true
+    if [[ $(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null) != bbr ]]; then
+        BBR_DESC='未开启（系统不支持）'
+        warn '无法开启 BBR（内核不支持，或 OpenVZ / LXC 等容器不允许修改），已跳过，不影响部署。'
+        return 0
+    fi
+    # 开机时自动加载模块并开启
+    install -d -m 755 /etc/modules-load.d /etc/sysctl.d
+    printf 'tcp_bbr\n' > /etc/modules-load.d/bbr.conf
+    printf 'net.core.default_qdisc = fq\nnet.ipv4.tcp_congestion_control = bbr\n' > /etc/sysctl.d/99-bbr.conf
+    chmod 644 /etc/modules-load.d/bbr.conf /etc/sysctl.d/99-bbr.conf
+    BBR_DESC='已开启'
+    ok 'BBR 已开启，重启后仍然有效。'
 }
 
 ts_login() {
@@ -2976,6 +3005,7 @@ write_summary_file() {
         printf '  项目名称     : %s\n' "$PROJECT"
         printf '  主机名       : %s\n' "$NEW_HOST"
         if [[ -n $SERVER_IP ]]; then printf '  公网 IPv4    : %s\n' "$SERVER_IP"; fi
+        printf '  TCP BBR      : %s\n' "$BBR_DESC"
         if (( DONE_FRP )); then
             printf '\n[frp %s] 服务状态：%s\n' "$FRP_VERSION" "$(svc_state frps.service)"
             printf '  服务端口     : %s:%s（TCP，TLS）\n' "$SERVER_IP" "$FRPS_PORT"
@@ -3237,6 +3267,7 @@ main() {
 
     PHASE='安装系统组件'
     apply_hostname
+    enable_bbr
     if (( WANT_TS )); then
         install_tailscale
         setup_ufw ts
