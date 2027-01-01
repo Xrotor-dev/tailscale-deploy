@@ -1,6 +1,6 @@
 # Tailscale 一键部署
 
-VPS 部署脚本。Tailscale 节点必定部署，自建 DERP 可选（frp 部署见 [frp-deploy](https://github.com/Xrotor-dev/frp-deploy)）：
+VPS 部署脚本。Tailscale 节点为必选组件，自建 DERP 中继为可选组件（frp 部署见 [frp-deploy](https://github.com/Xrotor-dev/frp-deploy)）：
 
 | 组件 | 作用 |
 |------|------|
@@ -49,12 +49,12 @@ curl -fsSL -o deploy.sh https://raw.githubusercontent.com/Xrotor-dev/tailscale-d
 | DERP STUN | UDP 3478 | 部署 DERP 时必须 |
 | ICMP | — | 部署 DERP 时必须（入站与出站） |
 
-- 在服务商的云防火墙 / 安全组放行；UDP 端口按 UDP 协议放行；DERP 使用 IPv6 时同时放行 IPv6
+- 在服务商云防火墙 / 安全组放行；UDP 端口按 UDP 协议放行；DERP 使用 IPv6 时同时放行 IPv6
 - 本机 UFW 或 firewalld 已启用时，脚本在各组件部署完成后自动放行对应端口（UFW 规则注释 `tailscale-deploy:组件`，firewalld 服务名 `tailscale-deploy-组件`，组件为 `ts` / `derp`）
 
 ## 部署后
 
-导出文件在 `/root/<项目名称>/`（含密钥，下载后删除：`rm -rf /root/<项目名称>`）：
+导出文件在 `/root/<项目名称>/`（含网络配置信息，下载后删除：`rm -rf /root/<项目名称>`）：
 
 | 文件 | 内容 |
 |------|------|
@@ -64,7 +64,7 @@ curl -fsSL -o deploy.sh https://raw.githubusercontent.com/Xrotor-dev/tailscale-d
 
 ### Tailscale 策略
 
-- 第一台 VPS：在 <https://login.tailscale.com/admin/acls> 用 `tailscale-acl.json` 整份替换并保存
+- 第一台 VPS：在 <https://login.tailscale.com/admin/acls> 用 `tailscale-acl.json` 替换全部内容并保存（会覆盖现有策略）
 - 其余各台：只把各自的 `derp-region-<RegionID>.txt` 粘贴到 `derpMap` → `Regions`，与已有区域用逗号分隔；RegionID 不能重复
 
 | 段落 | 作用 |
@@ -74,7 +74,7 @@ curl -fsSL -o deploy.sh https://raw.githubusercontent.com/Xrotor-dev/tailscale-d
 | `derpMap` | 自建 DERP 区域，`CertName` 固定证书指纹 |
 | `tests` | 保存时检查 VPS 不能连接本人设备的 22 / 445 / 3389 / 5900；未识别登录账号时为注释状态 |
 
-在 tailnet 内其它设备上验证：
+在 tailnet 内其他设备上验证：
 
 ```bash
 tailscale netcheck                   # 应列出自建 DERP 区域及延迟
@@ -97,7 +97,7 @@ tailscale status | grep peer-relay   # 经本机中继时可见
 | `tailscale_<版本>_amd64.tgz` | Tailscale 静态包 |
 | `go<版本>.linux-amd64.tar.gz` | 编译 derper 用的 Go |
 
-arm64 服务器把 `_amd64.tgz`、`linux-amd64` 换成 arm64。
+arm64 服务器把 `_amd64.tgz`、`linux-amd64` 中的 amd64 替换为 arm64。
 
 ## 常用命令
 
