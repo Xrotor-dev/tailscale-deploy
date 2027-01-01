@@ -1,6 +1,6 @@
 # Tailscale 一键部署
 
-VPS 部署脚本。Tailscale 节点为必选组件，自建 DERP 中继为可选组件（frp 部署见 [frp-deploy](https://github.com/Xrotor-dev/frp-deploy)）：
+VPS 部署脚本。Tailscale 节点为必选组件，自建 DERP 中继为可选组件：
 
 | 组件 | 作用 |
 |------|------|
@@ -21,11 +21,10 @@ wget -O deploy.sh https://raw.githubusercontent.com/Xrotor-dev/tailscale-deploy/
 curl -fsSL -o deploy.sh https://raw.githubusercontent.com/Xrotor-dev/tailscale-deploy/main/deploy.sh && bash deploy.sh
 ```
 
-- 系统：Debian 12 / 13，Ubuntu 22.04 / 24.04 / 26.04，AlmaLinux 9 / 10；amd64 / arm64；部署时默认开启 TCP BBR（系统不支持时自动跳过）；建议在 `tmux` / `screen` 中运行
+- 系统：Debian 12 / 13，Ubuntu 22.04 / 24.04 / 26.04，AlmaLinux 9 / 10；amd64 / arm64；部署时开启 TCP BBR（系统不支持时自动跳过）；建议在 `tmux` / `screen` 中运行
 - 部署 Tailscale 前，先在 tailnet 策略中定义标签 `tag:relay`（见下节），否则登录失败
 - 按提示填写项目名称、选择是否部署 DERP 与各项参数，回车使用默认值；确认摘要后才开始部署
-- 不支持 `curl ... | bash` 方式执行（交互输入需要终端）
-- 系统更新、防火墙与 SSH 加固请先用 [server-hardening](https://github.com/Xrotor-dev/server-hardening) 完成
+- 需在交互式终端中运行
 
 ## 部署前：定义标签
 
@@ -104,7 +103,7 @@ arm64 服务器把 `_amd64.tgz`、`linux-amd64` 中的 amd64 替换为 arm64。
 | 命令 | 说明 |
 |------|------|
 | `bash deploy.sh` | 重新部署（DERP 证书更换，需更新 `derpMap`） |
-| `bash deploy.sh --self-test` | 只在临时目录生成配置并自检，不修改系统 |
+| `bash deploy.sh --self-test` | 在临时目录生成配置并自检 |
 | `journalctl -u derper -f` | DERP 日志 |
 | `tailscale status` | Tailscale 状态 |
 
